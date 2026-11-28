@@ -1,8 +1,10 @@
 const jwt = require('jsonwebtoken');
 
-// Function to generate JWT token
+// Generate JWT token for authenticated sessions
 const generateToken = (userId) => {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  });
 };
 
 module.exports = generateToken;

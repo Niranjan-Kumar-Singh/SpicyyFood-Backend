@@ -1,2 +1,11 @@
 # Environment files
 .env
+.env.*
+!.env.example
+
+# Temp uploads, logs & dependencies
+uploads/
+node_modules/
+*.log
+coverage/
+.DS_Store

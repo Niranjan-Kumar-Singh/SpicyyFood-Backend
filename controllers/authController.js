@@ -1,40 +1,62 @@
 const User = require('../models/user');
 const generateToken = require('../utils/generateToken');
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 // @desc    Register a new user
 // @route   POST /api/auth/register
 // @access  Public
 exports.registerUser = async (req, res) => {
-  const { name, email, password, phone, isAdmin } = req.body;
+  const { name, email, password, phone, isAdmin, adminCode } = req.body;
+
+  if (!name?.trim() || !email?.trim() || !password || !phone?.trim()) {
+    return res.status(400).json({ message: 'Name, email, phone, and password are required' });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    return res.status(400).json({ message: 'Please provide a valid email address' });
+  }
+
+  if (password.length < 6) {
+    return res.status(400).json({ message: 'Password must be at least 6 characters long' });
+  }
+
+  // Only grant admin privileges when server-side ADMIN_SECRET is configured and matched
+  let grantAdmin = false;
+  if (isAdmin) {
+    const serverAdminSecret = process.env.ADMIN_SECRET;
+    if (!serverAdminSecret || adminCode !== serverAdminSecret) {
+      return res.status(403).json({ message: 'Invalid admin authorization code' });
+    }
+    grantAdmin = true;
+  }
 
   try {
-    // Check if user already exists
-    const userExists = await User.findOne({ email });
-
+    const userExists = await User.findOne({ email: normalizedEmail });
     if (userExists) {
-      return res.status(400).json({ message: 'User already exists' });
+      return res.status(400).json({ message: 'An account with this email already exists' });
     }
 
-    // Create new user
     const user = await User.create({
-      name,
-      email,
-      password,   // Password will be hashed automatically by the schema's pre-save hook
-      phone,
-      isAdmin: isAdmin || false,  // Default to false if not provided
+      name: name.trim(),
+      email: normalizedEmail,
+      password,
+      phone: phone.trim(),
+      isAdmin: grantAdmin,
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       _id: user._id,
       name: user.name,
       email: user.email,
       phone: user.phone,
       isAdmin: user.isAdmin,
-      token: generateToken(user._id),  // Generate token for the new user
+      token: generateToken(user._id),
     });
   } catch (error) {
     console.error('Registration error:', error);
-    res.status(500).json({ message: 'Server error' });
+    return res.status(500).json({ message: 'Server error' });
   }
 };
 
@@ -44,32 +66,27 @@ exports.registerUser = async (req, res) => {
 exports.authUser = async (req, res) => {
   const { email, password } = req.body;
 
-  // Step 1: Validate input presence
-  if (!email || !password) {
+  if (!email?.trim() || !password) {
     return res.status(400).json({ message: 'Please provide both email and password' });
   }
 
   try {
-    // Find user by email
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
 
-    // Step 2: Check if user exists and password matches
     if (user && (await user.matchPassword(password))) {
-      // Successful login
       return res.json({
         _id: user._id,
         name: user.name,
         email: user.email,
         phone: user.phone,
         isAdmin: user.isAdmin,
-        token: generateToken(user._id),  // Generate token for authenticated user
+        token: generateToken(user._id),
       });
     }
 
-    // Step 3: Send error if login fails
-    res.status(401).json({ message: 'Invalid email or password' });
+    return res.status(401).json({ message: 'Invalid email or password' });
   } catch (error) {
     console.error('Login error:', error);
-    res.status(500).json({ message: 'Server error' });
+    return res.status(500).json({ message: 'Server error' });
   }
 };

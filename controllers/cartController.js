@@ -1,17 +1,30 @@
 const Cart = require('../models/cart');
 const Item = require('../models/item');
 
+/**
+ * Populate cart items and prune any orphaned references (deleted menu items).
+ */
+const hydrateCart = async (cart) => {
+  if (!cart) return { items: [] };
+  await cart.populate('items.item');
+  const validItems = cart.items.filter((entry) => Boolean(entry.item));
+  if (validItems.length !== cart.items.length) {
+    cart.items = validItems;
+    await cart.save();
+  }
+  return cart;
+};
+
 // @desc Get current user's cart
 // @route GET /api/cart
 // @access Private
 exports.getCart = async (req, res) => {
   try {
-    const cart = await Cart.findOne({ user: req.user._id }).populate('items.item');
-    if (!cart) return res.status(200).json({ items: [] });
-
-    res.status(200).json(cart);
+    const cart = await Cart.findOne({ user: req.user._id });
+    const hydrated = await hydrateCart(cart);
+    return res.status(200).json(hydrated);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return res.status(500).json({ message: error.message });
   }
 };
 
@@ -20,8 +33,9 @@ exports.getCart = async (req, res) => {
 // @access Private
 exports.addToCart = async (req, res) => {
   const { itemId, quantity = 1 } = req.body;
+  const qty = Number(quantity);
 
-  if (!itemId || quantity <= 0) {
+  if (!itemId || Number.isNaN(qty) || qty <= 0) {
     return res.status(400).json({ message: 'Invalid item ID or quantity' });
   }
 
@@ -29,25 +43,27 @@ exports.addToCart = async (req, res) => {
     const item = await Item.findById(itemId);
     if (!item) return res.status(404).json({ message: 'Item not found' });
 
-    let cart = await Cart.findOne({ user: req.user.id });
+    let cart = await Cart.findOne({ user: req.user._id });
     if (!cart) {
-      cart = new Cart({ user: req.user.id, items: [] });
+      cart = new Cart({ user: req.user._id, items: [] });
     }
 
-    const cartItemIndex = cart.items.findIndex(cartItem => cartItem.item && cartItem.item.toString() === itemId);
+    const cartItemIndex = cart.items.findIndex(
+      (cartItem) => cartItem.item && cartItem.item.toString() === itemId
+    );
 
     if (cartItemIndex > -1) {
-      cart.items[cartItemIndex].quantity += quantity;
+      cart.items[cartItemIndex].quantity += qty;
     } else {
-      cart.items.push({ item: itemId, quantity });
+      cart.items.push({ item: itemId, quantity: qty });
     }
 
     await cart.save();
-    await cart.populate('items.item'); // Ensure item details are populated in the response
+    const hydrated = await hydrateCart(cart);
 
-    res.status(200).json({ message: 'Item added to cart', cart });
+    return res.status(200).json({ message: 'Item added to cart', cart: hydrated });
   } catch (error) {
-    res.status(500).json({ message: 'Error adding item to cart' });
+    return res.status(500).json({ message: 'Error adding item to cart' });
   }
 };
 
@@ -58,15 +74,18 @@ exports.removeFromCart = async (req, res) => {
   const { itemId } = req.params;
 
   try {
-    let cart = await Cart.findOne({ user: req.user._id });
+    const cart = await Cart.findOne({ user: req.user._id });
     if (!cart) return res.status(404).json({ message: 'Cart not found' });
 
-    cart.items = cart.items.filter(cartItem => cartItem.item && cartItem.item.toString() !== itemId);
+    cart.items = cart.items.filter(
+      (cartItem) => cartItem.item && cartItem.item.toString() !== itemId
+    );
 
     await cart.save();
-    res.status(200).json(cart);
+    const hydrated = await hydrateCart(cart);
+    return res.status(200).json(hydrated);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return res.status(500).json({ message: error.message });
   }
 };
 
@@ -75,9 +94,9 @@ exports.removeFromCart = async (req, res) => {
 // @access Private
 exports.updateCartQuantity = async (req, res) => {
   const { itemId } = req.params;
-  const { quantity } = req.body;
+  const qty = Number(req.body.quantity);
 
-  if (quantity <= 0) {
+  if (Number.isNaN(qty) || qty <= 0) {
     return res.status(400).json({ message: 'Quantity must be at least 1' });
   }
 
@@ -85,14 +104,33 @@ exports.updateCartQuantity = async (req, res) => {
     const cart = await Cart.findOne({ user: req.user._id });
     if (!cart) return res.status(404).json({ message: 'Cart not found' });
 
-    const itemIndex = cart.items.findIndex(cartItem => cartItem.item?.toString() === itemId);
+    const itemIndex = cart.items.findIndex(
+      (cartItem) => cartItem.item && cartItem.item.toString() === itemId
+    );
     if (itemIndex === -1) return res.status(404).json({ message: 'Item not found in cart' });
 
-    cart.items[itemIndex].quantity = quantity;
+    cart.items[itemIndex].quantity = qty;
 
     await cart.save();
-    res.status(200).json({ message: 'Cart updated', cart });
+    const hydrated = await hydrateCart(cart);
+    return res.status(200).json({ message: 'Cart updated', cart: hydrated });
   } catch (error) {
-    res.status(500).json({ message: 'Error updating cart quantity', error: error.message });
+    return res.status(500).json({ message: 'Error updating cart quantity', error: error.message });
+  }
+};
+
+// @desc Clear current user's cart
+// @route DELETE /api/cart
+// @access Private
+exports.clearCart = async (req, res) => {
+  try {
+    const cart = await Cart.findOne({ user: req.user._id });
+    if (!cart) return res.status(200).json({ items: [] });
+
+    cart.items = [];
+    await cart.save();
+    return res.status(200).json({ message: 'Cart cleared', items: [] });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
   }
 };

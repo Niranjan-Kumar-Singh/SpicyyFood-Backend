@@ -1,25 +1,55 @@
-// controllers/orderController.js
 const Order = require('../models/order');
 const Cart = require('../models/cart');
+const User = require('../models/user');
+const Item = require('../models/item');
+const Category = require('../models/category');
 
-// 📦 Create Order (Checkout)
+const VALID_STATUSES = ['pending', 'processing', 'shipped', 'completed', 'canceled'];
+const VALID_PAYMENT_METHODS = ['Cash', 'Card', 'UPI', 'Online'];
+
+const formatOrder = (order) => ({
+  _id: order._id,
+  id: order._id,
+  orderType: order.orderType,
+  tableNumber: order.tableNumber || null,
+  pickupTime: order.pickupTime || null,
+  customerName: order.customerName || order.user?.name || null,
+  customerPhone: order.customerPhone || order.user?.phone || null,
+  user: order.user,
+  totalPrice: order.totalPrice,
+  status: order.status,
+  paymentMethod: order.paymentMethod,
+  createdAt: order.createdAt,
+  updatedAt: order.updatedAt,
+  orderItems: order.orderItems.map((item) => ({
+    productId: item.product?._id || item.product,
+    name: item.name || item.product?.name,
+    quantity: item.quantity,
+    price: item.price,
+    image: item.product?.image || null,
+  })),
+});
+
+// @desc Create Order (Checkout)
+// @route POST /api/orders/checkout
+// @access Private
 exports.createOrder = async (req, res) => {
   try {
-    const { orderType, tableNumber, pickupTime, paymentMethod } = req.body;
+    const { orderType, tableNumber, pickupTime, paymentMethod, name, phone } = req.body;
 
     if (!['dine-in', 'takeaway'].includes(orderType)) {
       return res.status(400).json({ message: 'Invalid order type' });
     }
 
-    if (!paymentMethod || typeof paymentMethod !== 'string') {
-      return res.status(400).json({ message: 'Payment method is required' });
+    if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
+      return res.status(400).json({ message: 'Invalid payment method' });
     }
 
-    if (orderType === 'dine-in' && !tableNumber) {
+    if (orderType === 'dine-in' && !tableNumber?.toString().trim()) {
       return res.status(400).json({ message: 'Table number is required for dine-in orders' });
     }
 
-    if (orderType === 'takeaway' && !pickupTime) {
+    if (orderType === 'takeaway' && !pickupTime?.toString().trim()) {
       return res.status(400).json({ message: 'Pickup time is required for takeaway orders' });
     }
 
@@ -28,87 +58,162 @@ exports.createOrder = async (req, res) => {
       return res.status(400).json({ message: 'Your cart is empty' });
     }
 
-    const orderItems = cart.items.map(item => ({
-      product: item.item._id,
-      quantity: item.quantity,
-      price: item.item.price,
-      name: item.item.name,
+    const validCartItems = cart.items.filter((entry) => Boolean(entry.item));
+    if (validCartItems.length === 0) {
+      return res.status(400).json({ message: 'No available menu items in your cart' });
+    }
+
+    const orderItems = validCartItems.map((entry) => ({
+      product: entry.item._id,
+      quantity: entry.quantity,
+      price: entry.item.price,
+      name: entry.item.name,
     }));
 
-    const totalPrice = cart.items.reduce((total, item) => total + item.quantity * item.item.price, 0);
+    const rawTotal = orderItems.reduce((sum, entry) => sum + entry.quantity * entry.price, 0);
+    const totalPrice = Number(rawTotal.toFixed(2));
 
     const order = new Order({
       user: req.user._id,
+      customerName: name?.trim() || req.user.name,
+      customerPhone: phone?.trim() || req.user.phone,
       orderItems,
       totalPrice,
-      paymentMethod, // Hardcoded for now
+      paymentMethod,
       status: 'pending',
       orderType,
-      tableNumber: orderType === 'dine-in' ? tableNumber : undefined,
-      pickupTime: orderType === 'takeaway' ? pickupTime : undefined,
+      tableNumber: orderType === 'dine-in' ? tableNumber.toString().trim() : undefined,
+      pickupTime: orderType === 'takeaway' ? pickupTime.toString().trim() : undefined,
     });
 
     await order.save();
 
-    // Clear the cart after placing order
     cart.items = [];
     await cart.save();
 
-    res.status(201).json({
+    return res.status(201).json({
       message: 'Order placed successfully',
-      order,
+      order: formatOrder(order.toObject()),
     });
   } catch (error) {
-    console.error("Error placing order:", error);
-    res.status(500).json({ message: 'Error placing order' });
+    console.error('Error placing order:', error);
+    return res.status(500).json({ message: 'Error placing order' });
   }
 };
 
-// 📄 Get Order History for Logged-in User
+// @desc Get Order History for Logged-in User
+// @route GET /api/orders
+// @access Private
 exports.getUserOrders = async (req, res) => {
   try {
     const orders = await Order.find({ user: req.user._id })
-      .sort({ createdAt: -1 }) // Most recent first
-      .populate('orderItems.product', 'name price') // Optional: for extra item info
-      .lean(); // convert to plain JS objects for frontend
+      .sort({ createdAt: -1 })
+      .populate('orderItems.product', 'name price image')
+      .lean();
 
-    if (!orders || orders.length === 0) {
-      return res.status(200).json([]); // Just return empty array for consistency
-    }
-
-    // Optionally format response
-    const formatted = orders.map(order => ({
-      id: order._id,
-      orderType: order.orderType,
-      tableNumber: order.tableNumber || null,
-      pickupTime: order.pickupTime || null,
-      totalPrice: order.totalPrice,
-      status: order.status,
-      paymentMethod: order.paymentMethod,
-      createdAt: order.createdAt,
-      orderItems: order.orderItems.map(item => ({
-        productId: item.product?._id,
-        name: item.name || item.product?.name,
-        quantity: item.quantity,
-        price: item.price,
-      })),
-    }));
-
-    res.status(200).json(formatted);
+    return res.status(200).json(orders.map(formatOrder));
   } catch (error) {
     console.error('Error fetching user orders:', error);
-    res.status(500).json({ message: 'Failed to fetch orders', error: error.message });
+    return res.status(500).json({ message: 'Failed to fetch orders', error: error.message });
   }
 };
 
-// ✅ Admin: Update Order Status
-exports.updateOrderStatus = async (req, res) => {
-  const { status } = req.body;
-  const validStatuses = ['pending', 'shipped', 'completed', 'canceled'];
+// @desc Cancel a pending order owned by the logged-in user
+// @route PATCH /api/orders/:id/cancel
+// @access Private
+exports.cancelUserOrder = async (req, res) => {
+  try {
+    const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
 
-  if (!validStatuses.includes(status)) {
+    if (order.status !== 'pending') {
+      return res.status(400).json({ message: 'Only pending orders can be canceled' });
+    }
+
+    order.status = 'canceled';
+    await order.save();
+
+    return res.status(200).json({
+      message: 'Order canceled successfully',
+      order: formatOrder(order.toObject()),
+    });
+  } catch (error) {
+    console.error('Error canceling order:', error);
+    return res.status(500).json({ message: 'Failed to cancel order' });
+  }
+};
+
+// @desc Admin: Get all orders across all users
+// @route GET /api/orders/all
+// @access Private (Admin)
+exports.getAllOrders = async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.status && VALID_STATUSES.includes(req.query.status.toLowerCase())) {
+      filter.status = req.query.status.toLowerCase();
+    }
+
+    const orders = await Order.find(filter)
+      .sort({ createdAt: -1 })
+      .populate('user', 'name email phone')
+      .populate('orderItems.product', 'name price image')
+      .lean();
+
+    return res.status(200).json(orders.map(formatOrder));
+  } catch (error) {
+    console.error('Error fetching all orders:', error);
+    return res.status(500).json({ message: 'Failed to fetch orders' });
+  }
+};
+
+// @desc Admin: Dashboard summary stats
+// @route GET /api/orders/stats
+// @access Private (Admin)
+exports.getOrderStats = async (req, res) => {
+  try {
+    const [orders, totalUsers, totalItems, totalCategories] = await Promise.all([
+      Order.find({}, 'totalPrice status').lean(),
+      User.countDocuments(),
+      Item.countDocuments(),
+      Category.countDocuments(),
+    ]);
+
+    const totalOrders = orders.length;
+    const pendingOrders = orders.filter((o) => o.status === 'pending' || o.status === 'processing').length;
+    const completedOrders = orders.filter((o) => o.status === 'completed').length;
+    const totalRevenue = Number(
+      orders
+        .filter((o) => o.status !== 'canceled')
+        .reduce((sum, o) => sum + (o.totalPrice || 0), 0)
+        .toFixed(2)
+    );
+
+    return res.status(200).json({
+      totalOrders,
+      pendingOrders,
+      completedOrders,
+      totalRevenue,
+      totalUsers,
+      totalItems,
+      totalCategories,
+    });
+  } catch (error) {
+    console.error('Error fetching order stats:', error);
+    return res.status(500).json({ message: 'Failed to load dashboard statistics' });
+  }
+};
+
+// @desc Admin: Update Order Status
+// @route PUT /api/orders/:id/status
+// @access Private (Admin)
+exports.updateOrderStatus = async (req, res) => {
+  const normalizedStatus = req.body.status?.toLowerCase();
+
+  if (!VALID_STATUSES.includes(normalizedStatus)) {
     return res.status(400).json({
-      message: `Invalid status. Valid statuses are: ${validStatuses.join(', ')}`,
+      message: `Invalid status. Valid statuses are: ${VALID_STATUSES.join(', ')}`,
     });
   }
 
@@ -118,15 +223,15 @@ exports.updateOrderStatus = async (req, res) => {
       return res.status(404).json({ message: 'Order not found' });
     }
 
-    order.status = status;
+    order.status = normalizedStatus;
     await order.save();
 
-    res.status(200).json({
-      message: `Order status updated to ${status}`,
-      order,
+    return res.status(200).json({
+      message: `Order status updated to ${normalizedStatus}`,
+      order: formatOrder(order.toObject()),
     });
   } catch (error) {
     console.error('Error updating order status:', error);
-    res.status(500).json({ message: 'Internal server error', error: error.message });
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
   }
 };

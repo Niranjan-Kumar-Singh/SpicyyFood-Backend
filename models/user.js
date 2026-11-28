@@ -1,17 +1,25 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
-const userSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  email: { type: String, unique: true, required: true },
-  password: { type: String, required: true },
-  phone: { type: String, required: true },
-  isAdmin: { type: Boolean, default: false },
-});
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    email: {
+      type: String,
+      unique: true,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+    password: { type: String, required: true },
+    phone: { type: String, required: true, trim: true },
+    isAdmin: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
 
 // Hash password before saving if it's new or has been modified
 userSchema.pre('save', async function (next) {
-  // Only hash the password if it has been modified or is new
   if (!this.isModified('password')) {
     return next();
   }
