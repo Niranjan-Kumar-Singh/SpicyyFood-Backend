@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Order = require('../models/order');
 const Cart = require('../models/cart');
 const User = require('../models/user');
@@ -123,6 +124,9 @@ exports.getUserOrders = async (req, res) => {
 // @access Private
 exports.cancelUserOrder = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid order ID' });
+    }
     const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
@@ -173,28 +177,35 @@ exports.getAllOrders = async (req, res) => {
 // @access Private (Admin)
 exports.getOrderStats = async (req, res) => {
   try {
-    const [orders, totalUsers, totalItems, totalCategories] = await Promise.all([
-      Order.find({}, 'totalPrice status').lean(),
+    const [orderAgg, totalUsers, totalItems, totalCategories] = await Promise.all([
+      Order.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            pendingOrders: {
+              $sum: { $cond: [{ $in: ['$status', ['pending', 'processing']] }, 1, 0] },
+            },
+            completedOrders: {
+              $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] },
+            },
+            totalRevenue: {
+              $sum: { $cond: [{ $ne: ['$status', 'canceled'] }, { $ifNull: ['$totalPrice', 0] }, 0] },
+            },
+          },
+        },
+      ]),
       User.countDocuments(),
       Item.countDocuments(),
       Category.countDocuments(),
     ]);
 
-    const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) => o.status === 'pending' || o.status === 'processing').length;
-    const completedOrders = orders.filter((o) => o.status === 'completed').length;
-    const totalRevenue = Number(
-      orders
-        .filter((o) => o.status !== 'canceled')
-        .reduce((sum, o) => sum + (o.totalPrice || 0), 0)
-        .toFixed(2)
-    );
-
+    const summary = orderAgg[0] || {};
     return res.status(200).json({
-      totalOrders,
-      pendingOrders,
-      completedOrders,
-      totalRevenue,
+      totalOrders: summary.totalOrders || 0,
+      pendingOrders: summary.pendingOrders || 0,
+      completedOrders: summary.completedOrders || 0,
+      totalRevenue: Number((summary.totalRevenue || 0).toFixed(2)),
       totalUsers,
       totalItems,
       totalCategories,
@@ -215,6 +226,10 @@ exports.updateOrderStatus = async (req, res) => {
     return res.status(400).json({
       message: `Invalid status. Valid statuses are: ${VALID_STATUSES.join(', ')}`,
     });
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid order ID' });
   }
 
   try {

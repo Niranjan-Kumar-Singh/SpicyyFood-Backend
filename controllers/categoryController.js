@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Category = require('../models/category');
 const Item = require('../models/item');
 const cloudinary = require('../config/cloudinaryConfig');
@@ -127,6 +128,9 @@ exports.getCategoriesOnly = async (req, res) => {
 // Get category by ID
 exports.getCategoryById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid category ID' });
+    }
     const category = await Category.findById(req.params.id);
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });

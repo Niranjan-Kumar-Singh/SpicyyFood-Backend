@@ -89,6 +89,9 @@ exports.getAllItems = async (req, res) => {
 // @access Public
 exports.getItemById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid item ID' });
+    }
     const item = await Item.findById(req.params.id).populate('categoryId', 'name');
     if (!item) return res.status(404).json({ message: 'Item not found' });
     return res.status(200).json(item);
@@ -103,6 +106,9 @@ exports.getItemById = async (req, res) => {
 exports.getItemsByCategory = async (req, res) => {
   try {
     const { categoryId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(categoryId)) {
+      return res.status(400).json({ message: 'Invalid category ID' });
+    }
     const items = await Item.find({ categoryId }).populate('categoryId', 'name');
     return res.status(200).json(items);
   } catch (error) {

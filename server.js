@@ -20,21 +20,42 @@ const supportRoutes = require('./routes/supportRoutes');
 dotenv.config();
 
 const app = express();
+// Trust reverse proxy headers (Render/Cloudflare) for accurate rate-limiting IP detection
+app.set('trust proxy', 1);
 connectDB();
 
 // Security & Performance Middleware
 app.use(helmet());
 app.use(compression());
 
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim())
-  : ['http://localhost:5173', 'http://localhost:3000'];
-app.use(cors({ origin: allowedOrigins, credentials: true }));
+const DEFAULT_ALLOWED_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+];
+const envOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
+  : [];
 
-// Rate limiting — 100 req / 15 min per IP globally; stricter on auth
+const corsOriginValidator = (origin, callback) => {
+  // Allow non-browser / same-origin requests (curl, Render health checks, etc.)
+  if (!origin) return callback(null, true);
+  if (DEFAULT_ALLOWED_ORIGINS.includes(origin) || envOrigins.includes(origin)) {
+    return callback(null, true);
+  }
+  // Allow Netlify production & deploy-preview domains even if CORS_ORIGIN is not set in Render
+  if (/^https:\/\/[a-z0-9-]+\.netlify\.app$/i.test(origin)) {
+    return callback(null, true);
+  }
+  return callback(new Error(`CORS blocked origin: ${origin}`));
+};
+
+app.use(cors({ origin: corsOriginValidator, credentials: true }));
+
+// Rate limiting — 200 req / 15 min per IP globally; stricter on auth
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 200,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Too many requests, please try again later.' },
@@ -77,6 +98,9 @@ app.use((req, res) => res.status(404).json({ message: 'Route not found' }));
 app.use((err, req, res, next) => {
   if (err && err.message && err.message.includes('Only image files')) {
     return res.status(400).json({ message: err.message });
+  }
+  if (err && err.message && err.message.startsWith('CORS blocked origin')) {
+    return res.status(403).json({ message: err.message });
   }
   console.error(err.stack || err);
   return res.status(500).json({ message: 'Server Error' });

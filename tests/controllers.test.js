@@ -74,8 +74,9 @@ test('deleteUser uses User.findByIdAndDelete and cleans up Cart (Mongoose 8 safe
 
 test('updateOrderStatus accepts processing and rejects unknown statuses', async () => {
   const origFindById = Order.findById;
+  const validId = '507f1f77bcf86cd799439011';
   const fakeOrder = {
-    _id: 'ord-1',
+    _id: validId,
     orderType: 'dine-in',
     tableNumber: '4',
     orderItems: [],
@@ -94,7 +95,7 @@ test('updateOrderStatus accepts processing and rejects unknown statuses', async 
   try {
     const resOk = createMockRes();
     await orderController.updateOrderStatus(
-      { params: { id: 'ord-1' }, body: { status: 'processing' } },
+      { params: { id: validId }, body: { status: 'processing' } },
       resOk
     );
     assert.equal(resOk.statusCode, 200);
@@ -102,10 +103,17 @@ test('updateOrderStatus accepts processing and rejects unknown statuses', async 
 
     const resBad = createMockRes();
     await orderController.updateOrderStatus(
-      { params: { id: 'ord-1' }, body: { status: 'delivered' } },
+      { params: { id: validId }, body: { status: 'delivered' } },
       resBad
     );
     assert.equal(resBad.statusCode, 400);
+
+    const resBadId = createMockRes();
+    await orderController.updateOrderStatus(
+      { params: { id: 'not-an-id' }, body: { status: 'processing' } },
+      resBadId
+    );
+    assert.equal(resBadId.statusCode, 400);
   } finally {
     Order.findById = origFindById;
   }
