@@ -2,6 +2,10 @@ const express = require('express');
 const dotenv = require('dotenv');
 const cors = require('cors');
 const mongoose = require('mongoose');
+const helmet = require('helmet');
+const compression = require('compression');
+const rateLimit = require('express-rate-limit');
+const mongoSanitize = require('express-mongo-sanitize');
 const connectDB = require('./config/config');
 
 const authRoutes = require('./routes/authRoutes');
@@ -18,15 +22,35 @@ dotenv.config();
 const app = express();
 connectDB();
 
-// Middleware
+// Security & Performance Middleware
+app.use(helmet());
+app.use(compression());
+
 const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim())
-  : true;
+  : ['http://localhost:5173', 'http://localhost:3000'];
 app.use(cors({ origin: allowedOrigins, credentials: true }));
-app.use(express.json());
+
+// Rate limiting — 100 req / 15 min per IP globally; stricter on auth
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many requests, please try again later.' },
+});
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: { message: 'Too many auth attempts, please try again later.' },
+});
+
+app.use(globalLimiter);
+app.use(express.json({ limit: '2mb' }));
+app.use(mongoSanitize()); // Strip $ and . from req.body / params
 
 // Routes
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/cart', cartRoutes);
 app.use('/api/checkout', checkoutRoutes);

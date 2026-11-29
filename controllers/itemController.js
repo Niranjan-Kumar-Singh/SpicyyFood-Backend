@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Item = require('../models/item');
 const Category = require('../models/category');
 const cloudinary = require('../config/cloudinaryConfig');
@@ -61,7 +62,12 @@ exports.getAllItems = async (req, res) => {
     const { categoryId, q, bestSeller, special, veg } = req.query;
     const filter = {};
 
-    if (categoryId) filter.categoryId = categoryId;
+    if (categoryId) {
+      if (!mongoose.Types.ObjectId.isValid(categoryId)) {
+        return res.status(400).json({ message: 'Invalid categoryId' });
+      }
+      filter.categoryId = categoryId;
+    }
     if (bestSeller === 'true') filter.isBestSeller = true;
     if (special === 'true') filter.isSpecial = true;
     if (veg === 'true') filter.isVeg = true;

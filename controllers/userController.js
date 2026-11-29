@@ -44,7 +44,9 @@ const updateUserProfile = async (req, res) => {
 
     if (name !== undefined && name.trim()) user.name = name.trim();
     if (phone !== undefined && phone.trim()) user.phone = phone.trim();
-    if (password) user.password = password;
+    // Password changes must go through the dedicated /change-password endpoint
+    // which verifies the current password first. Never allow silent password
+    // replacement via the profile update route.
 
     const updatedUser = await user.save();
     return res.json({

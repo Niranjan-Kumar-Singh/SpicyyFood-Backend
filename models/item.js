@@ -24,4 +24,11 @@ const itemSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Performance indexes
+itemSchema.index({ categoryId: 1 });
+itemSchema.index({ isBestSeller: 1 });
+itemSchema.index({ isSpecial: 1 });
+itemSchema.index({ isVeg: 1 });
+itemSchema.index({ name: 'text', description: 'text' });
+
 module.exports = mongoose.model('Item', itemSchema);
